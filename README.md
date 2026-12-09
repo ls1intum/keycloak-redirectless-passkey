@@ -25,7 +25,8 @@ UI recommendations (buttons, prompts, deletion dialog) are in [docs/passkey-desi
 
 - Use Keycloak `26.8` or newer.
 - Download `keycloak-redirectless-passkey-<version>.jar` from the
-  [releases](https://github.com/ls1intum/keycloak-redirectless-passkey/releases), copy it to Keycloak's `providers/`
+  [releases](https://github.com/ls1intum/keycloak-redirectless-passkey/releases) (or from Maven Central:
+  `de.tum.cit.aet:keycloak-redirectless-passkey`), copy it to Keycloak's `providers/`
   directory (in Docker: mount it to `/opt/keycloak/providers`), and restart Keycloak.
 - In the realm, open `Authentication` -> `Policies` -> `WebAuthn Passwordless Policy`: enable passkeys, set the Relying
   Party ID, require discoverable credentials, and set user verification to `Required`.
