@@ -36,7 +36,7 @@
     <keycloak.version>26.8.2</keycloak.version>
     <!-- Keycloak image the integration test runs against; override to check older servers. -->
     <it.keycloak.version>${keycloak.version}</it.keycloak.version>
-    <webauthn4j.version>0.30.3.RELEASE</webauthn4j.version>
+    <webauthn4j.version>0.32.1.RELEASE</webauthn4j.version>
   </properties>
 
   <dependencies>
