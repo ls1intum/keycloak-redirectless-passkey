@@ -2,6 +2,16 @@
 
 This guide covers only what must be configured in the client application. It assumes a Keycloak admin has already installed the provider and configured the realm/client.
 
+The snippets use plain JavaScript and [`keycloak-js`](https://www.npmjs.com/package/keycloak-js), so they work with any framework. If you let an AI coding agent do the integration, give it [forAGENTS.md](forAGENTS.md) instead. The exact HTTP contract is in [openapi.yaml](openapi.yaml).
+
+The flow in one picture:
+
+```text
+Register (user is logged in):   GET /challenge -> navigator.credentials.create() -> POST /save          (201)
+Login (user is logged out):     GET /challenge -> navigator.credentials.get()    -> POST /authenticate  (204)
+                                -> keycloak.init({ onLoad: 'check-sso' }) to receive tokens
+```
+
 ## 1. Client Configuration
 
 Configure your app with the Keycloak base URL, realm, client id, and the WebAuthn RP ID from your Keycloak admin:
@@ -59,14 +69,14 @@ async function checkPasskeyExtensionHealth() {
   const res = await fetch(passkeyUrl('health'), { credentials: 'include' });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.available !== true) {
-    throw new Error(body.error || 'Passkey extension is not available');
+    throw new Error(body.errorMessage || 'Passkey extension is not available');
   }
 }
 
 async function getChallenge() {
   const res = await fetch(passkeyUrl('challenge'), { credentials: 'include' });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || 'Failed to get challenge');
+  if (!res.ok) throw new Error(body.errorMessage || 'Failed to get challenge');
   return body.challenge;
 }
 ```
@@ -136,7 +146,7 @@ const browser =
 
 const deviceName = `${platform} - ${browser}`;
 
-await fetch(passkeyUrl('save'), {
+const res = await fetch(passkeyUrl('save'), {
   method: 'POST',
   credentials: 'include',
   headers: {
@@ -151,6 +161,11 @@ await fetch(passkeyUrl('save'), {
     challenge
   })
 });
+
+if (res.status !== 201) {
+  const body = await res.json().catch(() => ({}));
+  throw new Error(body.errorMessage || `Passkey registration failed: ${res.status}`);
+}
 ```
 
 The example uses `alg: -7` (`ES256`). Keep `pubKeyCredParams` aligned with the algorithms allowed in the Keycloak Passwordless WebAuthn policy.
@@ -187,11 +202,37 @@ const res = await fetch(passkeyUrl('authenticate'), {
 });
 
 if (res.status !== 204) {
-  throw new Error(`Passkey auth failed: ${res.status}`);
+  const body = await res.json().catch(() => ({}));
+  throw new Error(body.errorMessage || `Passkey auth failed: ${res.status}`);
 }
+
+await keycloak.init(checkSsoOptions); // keycloak.token is set afterwards
 ```
 
+If the passkey login fails for any reason, offer the normal Keycloak login (`keycloak.login()`) as a fallback.
+
 After a successful passkey login, run `keycloak.init(checkSsoOptions)` again so `keycloak-js` collects fresh tokens from the new Keycloak browser session.
+
+## API Reference
+
+All paths are relative to `{keycloakUrl}/realms/{realm}/passkey/{clientId}`. The machine-readable version is [openapi.yaml](openapi.yaml).
+
+| Endpoint | Success | Errors |
+|---|---|---|
+| `GET /health` | `200` `{"status":"UP","available":true,"extension":"passkey"}` | `400` unknown client |
+| `GET /challenge` | `200` `{"challenge":"<base64url>"}` | `400` unknown client |
+| `POST /save` | `201` (plain text) | `400` invalid payload, `401` missing/invalid bearer token, token of another client, or invalid/expired challenge |
+| `POST /authenticate` | `204` (no body, sets the Keycloak login cookies) | `400` missing field or invalid payload, `401` invalid/expired challenge or invalid passkey, `404` unknown user or credential |
+
+Things to know:
+
+- Errors are JSON of the form `{"errorMessage": "..."}`. Every endpoint can also return `403` (the page's origin is not in the client's Web Origins) and `500` (server misconfiguration, see the Keycloak log).
+- Decide on the status code. Any `/authenticate` response other than `204` means the user is not logged in.
+- A challenge can be used once, expires after 120 seconds, and only works in the browser that requested it, because it is tied to a Keycloak cookie. Request it right before `navigator.credentials.create()`/`get()`.
+- The browser sends the `Origin` header automatically; it must be listed in the client's Web Origins.
+- `/authenticate` returns no tokens. It creates the Keycloak browser session; `check-sso` turns that session into tokens.
+- The extension has no endpoints to list or delete passkeys. Link users to the Keycloak account console (`{keycloakUrl}/realms/{realm}/account`) for that.
+- The flow depends on Keycloak cookies. If your app and Keycloak are on unrelated domains, browsers that block third-party cookies will break it; host them under the same registrable domain (for example `app.example.com` and `auth.example.com`).
 
 ## Important Client Rules
 

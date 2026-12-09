@@ -170,7 +170,7 @@ final class PasskeyBrowserLoginService {
      * Reads a header value from the current request.
      */
     private String getHeaderValue(String headerName) {
-        var headers = session.getContext().getRequestHeaders();
+        var headers = session.getContext().getHttpRequest().getHttpHeaders();
         if (headers == null) {
             return null;
         }

@@ -1,0 +1,24 @@
+# Keycloak Redirectless Passkey
+
+> Keycloak extension (one provider JAR) that adds HTTP endpoints under `/realms/{realm}/passkey/{clientId}/` so a single-page app can register passkeys and log users in with `fetch` calls, without redirecting to the Keycloak login page. After `POST /authenticate` returns `204`, the app obtains tokens with `keycloak-js` `check-sso`.
+
+Key facts: requires Keycloak 26.8 or newer; all calls need `credentials: 'include'`; a challenge is single-use and valid for 120 seconds; errors are JSON `{"errorMessage": "..."}`; `/authenticate` never returns tokens.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/ls1intum/keycloak-redirectless-passkey/main/README.md): overview, quick start, sequence diagram, compatibility table, limitations
+- [Keycloak admin setup](https://raw.githubusercontent.com/ls1intum/keycloak-redirectless-passkey/main/docs/forKeycloakAdmins.md): install the JAR, configure the WebAuthn passwordless policy and clients, troubleshooting
+- [Application developer setup](https://raw.githubusercontent.com/ls1intum/keycloak-redirectless-passkey/main/docs/forApplicationDevs.md): JavaScript integration step by step, API reference with status codes
+
+## API
+
+- [OpenAPI 3.1 specification](https://raw.githubusercontent.com/ls1intum/keycloak-redirectless-passkey/main/docs/openapi.yaml): request and response schemas of the four endpoints
+
+## Agents
+
+- [Integration instructions for coding agents](https://raw.githubusercontent.com/ls1intum/keycloak-redirectless-passkey/main/docs/forAGENTS.md): self-contained guide to copy into an application repository; complete client code, hard requirements, validation checklist
+- [AGENTS.md](https://raw.githubusercontent.com/ls1intum/keycloak-redirectless-passkey/main/AGENTS.md): build, test and architecture notes for agents changing the extension itself
+
+## Optional
+
+- [Passkey design guide (PDF)](https://github.com/ls1intum/keycloak-redirectless-passkey/blob/main/docs/passkey-design-guide.pdf): UI recommendations
