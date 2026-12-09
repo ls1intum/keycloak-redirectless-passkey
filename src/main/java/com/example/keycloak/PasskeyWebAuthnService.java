@@ -233,13 +233,17 @@ final class PasskeyWebAuthnService {
             return normalizedBase;
         }
 
-        for (int counter = 2; counter < 5; counter++) {
-            String candidate = truncateLabel(normalizedBase + " (" + counter + ")");
+        // At most existingLabels.size() candidates can be taken, so this always terminates.
+        for (int counter = 2; ; counter++) {
+            String suffix = " (" + counter + ")";
+            String base = normalizedBase.length() + suffix.length() > MAX_CREDENTIAL_LABEL_LENGTH
+                    ? normalizedBase.substring(0, MAX_CREDENTIAL_LABEL_LENGTH - suffix.length()).stripTrailing()
+                    : normalizedBase;
+            String candidate = base + suffix;
             if (!existingLabels.contains(candidate)) {
                 return candidate;
             }
         }
-        throw new IllegalStateException("Unable to find a unique passkey label");
     }
 
     private String truncateLabel(String label) {

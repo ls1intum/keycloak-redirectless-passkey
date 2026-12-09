@@ -238,7 +238,7 @@ All paths are relative to `{keycloakUrl}/realms/{realm}/passkey/{clientId}`. The
 | `GET /health` | `200` `{"status":"UP","available":true,"extension":"passkey"}` | `400` unknown client |
 | `GET /challenge` | `200` `{"challenge":"<base64url>"}` | `400` unknown client |
 | `POST /save` | `201` (plain text) | `400` invalid payload, `401` missing/invalid bearer token, token of another client, or invalid/expired challenge |
-| `POST /authenticate` | `204` (no body, sets the Keycloak login cookies) | `400` missing field or invalid payload, `401` invalid/expired challenge or invalid passkey, `404` unknown user or credential |
+| `POST /authenticate` | `204` (no body, sets the Keycloak login cookies) | `400` missing field or invalid payload, `401` invalid/expired challenge or "Invalid passkey" (also for unknown, disabled or locked-out users and unknown credentials) |
 
 Things to know:
 

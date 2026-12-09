@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "webauthn4j-test must equal the webauthn4j version bundled with Keycloak; update it by hand together with keycloak.version.",
+      "matchPackageNames": ["com.webauthn4j:webauthn4j-test"],
+      "enabled": false
+    }
   ]
 }
