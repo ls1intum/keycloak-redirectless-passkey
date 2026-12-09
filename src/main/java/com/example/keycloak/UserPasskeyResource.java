@@ -258,24 +258,26 @@ public class UserPasskeyResource {
         UserModel user = webAuthnService().findUserByUserHandle(realm, request.getUserHandle());
         if (user == null) {
             logPasskeyLoginError(null, "user_not_found_for_user_handle", requestCredentialId);
-            return buildErrorResponse(Response.Status.NOT_FOUND, "User not found for userHandle");
+            return invalidPasskeyResponse();
         }
 
         String userAuthenticationBlockReason = userAuthenticationBlockReason(realm, user);
         if (userAuthenticationBlockReason != null) {
             logPasskeyLoginError(user, userAuthenticationBlockReason, requestCredentialId);
-            return buildErrorResponse(Response.Status.UNAUTHORIZED, "Invalid passkey");
+            return invalidPasskeyResponse();
         }
 
         if (!webAuthnService().hasPasskeyCredential(user, requestCredentialId)) {
             logPasskeyLoginError(user, "credential_not_bound_to_user", requestCredentialId);
-            return buildErrorResponse(Response.Status.NOT_FOUND, "No passkey found for credential");
+            return invalidPasskeyResponse();
         }
 
         try {
             if (!webAuthnService().authenticatePasskey(client, user, request, requestCredentialId)) {
                 logPasskeyLoginError(user, "invalid_passkey", requestCredentialId);
-                return buildErrorResponse(Response.Status.UNAUTHORIZED, "Invalid passkey");
+                // Not reported to the brute-force detector: like Keycloak's own WebAuthn authenticators, which it
+                // ignores on purpose. Passkeys cannot be guessed, and counting would let anyone lock a user out.
+                return invalidPasskeyResponse();
             }
 
             return completeBrowserFlowLogin(user, realm, client);
@@ -468,6 +470,14 @@ public class UserPasskeyResource {
             return "user_temporarily_disabled";
         }
         return null;
+    }
+
+    /**
+     * The one answer for every rejected login attempt, so that responses do not reveal whether a user or
+     * credential exists or why an account is blocked. The actual reason goes to the event log.
+     */
+    private Response invalidPasskeyResponse() {
+        return buildErrorResponse(Response.Status.UNAUTHORIZED, "Invalid passkey");
     }
 
     private Response completeBrowserFlowLogin(UserModel user, RealmModel realm, ClientModel client) {

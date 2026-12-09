@@ -222,7 +222,91 @@ class PasskeyFlowIT {
         assertRejectedChallenge(replay);
     }
 
+    @Test
+    void manyPasskeysWithTheSameDeviceNameCanBeSaved() throws Exception {
+        // dave is used by this test only.
+        String token = passwordGrantToken(REALM, CLIENT_ID, "dave", "dave-password");
+        String userId = subjectOf(token);
+
+        for (int i = 1; i <= 6; i++) {
+            Browser browser = new Browser();
+            Map<String, String> payload = new Device().registration(browser.challenge(), userId, "macOS - Chrome");
+            Result save = browser.postJson(passkeyUrl(CLIENT_ID, "save"), payload, token, APP_ORIGIN);
+            assertEquals(201, save.status(), "passkey #" + i + ": " + save.body());
+        }
+    }
+
     // ---------------------------------------------------------------- /authenticate failures
+
+    @Test
+    void unknownUserAndUnknownCredentialLookLikeAnInvalidPasskey() throws Exception {
+        Device registered = registeredDevice();
+        Device unregistered = new Device();
+        // Creates a credential inside the authenticator without telling Keycloak about it.
+        unregistered.registration(B64URL.encodeToString(new byte[32]), subjectOf(passwordGrantToken()));
+
+        Browser first = new Browser();
+        Map<String, String> unknownUser = new LinkedHashMap<>(registered.assertion(first.challenge()));
+        unknownUser.put("userHandle", B64URL.encodeToString(UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8)));
+        Result unknownUserLogin = first.authenticate(unknownUser);
+
+        Browser second = new Browser();
+        Result unknownCredentialLogin = second.authenticate(unregistered.assertion(second.challenge()));
+
+        for (Result login : List.of(unknownUserLogin, unknownCredentialLogin)) {
+            assertEquals(401, login.status(), login.body());
+            assertEquals("Invalid passkey", login.json().get("errorMessage").asText());
+        }
+    }
+
+    @Test
+    void userLockedOutByBruteForceDetectionCannotLogInWithPasskey() throws Exception {
+        // carol is used by this test only; the test realm locks a user after 3 failed password logins.
+        Device device = new Device();
+        String token = passwordGrantToken(REALM, CLIENT_ID, "carol", "carol-password");
+        String userId = subjectOf(token);
+        assertEquals(201, new Browser().register(device, token, userId).status());
+
+        for (int i = 0; i < 5; i++) {
+            Result wrongPassword = new Browser().postForm(tokenUrl(), Map.of(
+                    "grant_type", "password", "client_id", CLIENT_ID, "username", "carol", "password", "wrong"));
+            assertEquals("invalid_grant", wrongPassword.json().get("error").asText(), wrongPassword.body());
+        }
+        // Keycloak records failures asynchronously.
+        long deadline = System.currentTimeMillis() + 15_000;
+        while (!bruteForceStatus(userId).get("disabled").asBoolean() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250);
+        }
+        assertTrue(bruteForceStatus(userId).get("disabled").asBoolean(), "user locked by brute-force detection");
+
+        Browser browser = new Browser();
+        Result login = browser.authenticate(device.assertion(browser.challenge()));
+
+        assertEquals(401, login.status(), login.body());
+        assertEquals("Invalid passkey", login.json().get("errorMessage").asText());
+        assertFalse(browser.cookies.containsKey("KEYCLOAK_IDENTITY"));
+    }
+
+    @Test
+    void invalidPasskeysAreNotCountedAsBruteForceFailures() throws Exception {
+        // Same policy as Keycloak's own WebAuthn login. erin is used by this test only.
+        Device device = new Device();
+        String token = passwordGrantToken(REALM, CLIENT_ID, "erin", "erin-password");
+        String userId = subjectOf(token);
+        assertEquals(201, new Browser().register(device, token, userId).status());
+
+        for (int i = 0; i < 4; i++) {
+            Browser browser = new Browser();
+            Map<String, String> payload = new LinkedHashMap<>(device.assertion(browser.challenge()));
+            payload.put("signature", device.assertion(B64URL.encodeToString(new byte[32])).get("signature"));
+            assertEquals(401, browser.authenticate(payload).status());
+        }
+        Thread.sleep(2_000); // give asynchronous failure recording a chance to happen
+
+        assertEquals(0, bruteForceFailures(userId));
+        Browser browser = new Browser();
+        assertEquals(204, browser.authenticate(device.assertion(browser.challenge())).status());
+    }
 
     @Test
     void authenticateRejectsReusedChallenge() throws Exception {
@@ -296,14 +380,7 @@ class PasskeyFlowIT {
         assertEquals(201, new Browser().register(device, bobToken, bobId).status());
 
         // An admin demands a password change before the next login.
-        HttpResponse<String> adminLogin = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI.create(baseUrl + "/realms/master/protocol/openid-connect/token"))
-                        .header("Content-Type", "application/x-www-form-urlencoded")
-                        .POST(HttpRequest.BodyPublishers.ofString("grant_type=password&client_id=admin-cli&username=admin&password=admin"))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        assertEquals(200, adminLogin.statusCode(), adminLogin.body());
-        String adminToken = JSON.readTree(adminLogin.body()).get("access_token").asText();
+        String adminToken = adminToken();
         Browser admin = new Browser();
         Result update = admin.send(HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms/" + REALM + "/users/" + bobId))
                 .header("Authorization", "Bearer " + adminToken)
@@ -325,6 +402,31 @@ class PasskeyFlowIT {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** Token of the bootstrap admin, for arranging and inspecting server state through the admin REST API. */
+    private static String adminToken() throws Exception {
+        HttpResponse<String> login = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/realms/master/protocol/openid-connect/token"))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString("grant_type=password&client_id=admin-cli&username=admin&password=admin"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, login.statusCode(), login.body());
+        return JSON.readTree(login.body()).get("access_token").asText();
+    }
+
+    private static JsonNode bruteForceStatus(String userId) throws Exception {
+        Result status = new Browser().send(HttpRequest.newBuilder(
+                        URI.create(baseUrl + "/admin/realms/" + REALM + "/attack-detection/brute-force/users/" + userId))
+                .header("Authorization", "Bearer " + adminToken())
+                .GET());
+        assertEquals(200, status.status(), status.body());
+        return status.json();
+    }
+
+    private static int bruteForceFailures(String userId) throws Exception {
+        return bruteForceStatus(userId).get("numFailures").asInt();
+    }
 
     private static void assertRejectedChallenge(Result result) throws Exception {
         assertEquals(401, result.status(), result.body());
@@ -391,6 +493,10 @@ class PasskeyFlowIT {
 
         /** {@code navigator.credentials.create()} mapped to the {@code /save} body. */
         Map<String, String> registration(String challenge, String userId) {
+            return registration(challenge, userId, "Test device " + UUID.randomUUID());
+        }
+
+        Map<String, String> registration(String challenge, String userId, String deviceName) {
             PublicKeyCredential<AuthenticatorAttestationResponse, ?> credential = platform.create(
                     new PublicKeyCredentialCreationOptions(
                             new PublicKeyCredentialRpEntity(RP_ID, "Test"),
@@ -404,7 +510,7 @@ class PasskeyFlowIT {
                             null));
 
             Map<String, String> body = new LinkedHashMap<>();
-            body.put("deviceName", "Test device " + UUID.randomUUID());
+            body.put("deviceName", deviceName);
             body.put("credentialId", B64URL.encodeToString(credential.getRawId()));
             body.put("clientDataJSON", B64URL.encodeToString(credential.getResponse().getClientDataJSON()));
             body.put("attestationObject", B64URL.encodeToString(credential.getResponse().getAttestationObject()));

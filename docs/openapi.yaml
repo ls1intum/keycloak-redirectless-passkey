@@ -129,9 +129,14 @@ paths:
             Set-Cookie:
               schema: { type: string }
         '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Error' }
+        '401':
+          description: |
+            Invalid or expired challenge, or `Invalid passkey`. The latter is deliberately the same for a failed
+            verification, an unknown user or credential, and a disabled or locked-out user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '403': { $ref: '#/components/responses/ForbiddenOrigin' }
-        '404': { $ref: '#/components/responses/Error' }
         '500': { $ref: '#/components/responses/Error' }
 components:
   parameters:

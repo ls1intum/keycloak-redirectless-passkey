@@ -3,7 +3,9 @@
   "enabled": true,
   "webAuthnPolicyPasswordlessRpEntityName": "Test",
   "webAuthnPolicyPasswordlessRpId": "localhost",
-  "webAuthnPolicyPasswordlessSignatureAlgorithms": ["ES256"],
+  "webAuthnPolicyPasswordlessSignatureAlgorithms": [
+    "ES256"
+  ],
   "webAuthnPolicyPasswordlessRequireResidentKey": "Yes",
   "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
   "webAuthnPolicyPasswordlessPasskeysEnabled": true,
@@ -15,8 +17,12 @@
       "protocol": "openid-connect",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
-      "redirectUris": ["http://localhost:3000/*"],
-      "webOrigins": ["http://localhost:3000"]
+      "redirectUris": [
+        "http://localhost:3000/*"
+      ],
+      "webOrigins": [
+        "http://localhost:3000"
+      ]
     }
   ],
   "users": [
@@ -27,7 +33,13 @@
       "email": "alice@example.org",
       "firstName": "Alice",
       "lastName": "Example",
-      "credentials": [{ "type": "password", "value": "alice-password", "temporary": false }]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "alice-password",
+          "temporary": false
+        }
+      ]
     },
     {
       "username": "bob",
@@ -36,7 +48,60 @@
       "email": "bob@example.org",
       "firstName": "Bob",
       "lastName": "Example",
-      "credentials": [{ "type": "password", "value": "bob-password", "temporary": false }]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "bob-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "carol",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "carol@example.org",
+      "firstName": "Carol",
+      "lastName": "Example",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "carol-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "dave",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "dave@example.org",
+      "firstName": "Dave",
+      "lastName": "Example",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dave-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "erin",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "erin@example.org",
+      "firstName": "Erin",
+      "lastName": "Example",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "erin-password",
+          "temporary": false
+        }
+      ]
     }
-  ]
+  ],
+  "bruteForceProtected": true,
+  "failureFactor": 3
 }
