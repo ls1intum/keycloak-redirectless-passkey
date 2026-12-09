@@ -309,17 +309,17 @@ public class UserPasskeyResource {
                     .setRealm(realm)
                     .setConnection(session().getContext().getConnection())
                     .setUriInfo(session().getContext().getUri())
-                    .setHeaders(session().getContext().getRequestHeaders())
+                    .setHeaders(session().getContext().getHttpRequest().getHttpHeaders())
                     .authenticate();
         } catch (RuntimeException ignored) {
             return null;
         }
 
-        if (authResult == null || authResult.getUser() == null) {
+        if (authResult == null || authResult.user() == null) {
             return null;
         }
 
-        return new AuthenticatedTokenContext(authResult.getUser(), authResult.getClient());
+        return new AuthenticatedTokenContext(authResult.user(), authResult.client());
     }
 
     /**

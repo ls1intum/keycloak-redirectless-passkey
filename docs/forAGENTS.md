@@ -19,6 +19,8 @@ POST {keycloakUrl}/realms/{realm}/passkey/{clientId}/authenticate
 
 `realm` and `clientId` must be URL-encoded in the path.
 
+The machine-readable contract is the OpenAPI file in the extension repository: https://github.com/ls1intum/keycloak-redirectless-passkey/blob/main/docs/openapi.yaml. Error responses are usually JSON of the form `{"errorMessage": "..."}` (exceptions: `403` is `{"error": "Invalid origin"}`, and `/save` answers a missing or invalid token with plain text); successful `/save` (201) returns plain text and successful `/authenticate` (204) has no body, so decide on the HTTP status and never on the body.
+
 ## Required Configuration
 
 Find these values in the app's config/env files. If any value is missing, ask the user before implementing:
@@ -70,7 +72,7 @@ const checkSsoOptions = {
 };
 ```
 
-After passkey login succeeds, run the app's Keycloak check-sso initialization again so the app receives tokens from the newly established Keycloak browser session.
+After passkey login succeeds, run check-sso again so the app receives tokens from the newly established Keycloak browser session. `keycloak-js` throws when `init()` is called a second time on the same instance, so create a new `Keycloak` instance for this and replace the app's reference to the old one (or reload the page if the app runs check-sso on startup).
 
 ## Client Helpers
 
@@ -106,7 +108,7 @@ async function getPasskeyChallenge() {
   const res = await fetch(passkeyUrl('challenge'), { credentials: 'include' });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.challenge) {
-    throw new Error(body.error || `Failed to get passkey challenge: ${res.status}`);
+    throw new Error(body.errorMessage || `Failed to get passkey challenge: ${res.status}`);
   }
   return body.challenge;
 }
@@ -119,7 +121,7 @@ async function checkPasskeyAvailability() {
   const res = await fetch(passkeyUrl('health'), { credentials: 'include' });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.available !== true) {
-    throw new Error(body.error || `Passkey API unavailable: ${res.status}`);
+    throw new Error(body.errorMessage || `Passkey API unavailable: ${res.status}`);
   }
 }
 ```
@@ -188,7 +190,7 @@ async function registerPasskey(keycloak) {
 
   if (res.status !== 201) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Passkey registration failed: ${res.status}`);
+    throw new Error(body.errorMessage || `Passkey registration failed: ${res.status}`);
   }
 }
 ```
@@ -226,7 +228,7 @@ function detectDeviceName() {
 Passkey login uses discoverable credentials. Do not set `allowCredentials`.
 
 ```js
-async function loginWithPasskey(keycloak) {
+async function loginWithPasskey() {
   if (!window.PublicKeyCredential) {
     throw new Error('Passkeys are not supported by this browser');
   }
@@ -236,6 +238,7 @@ async function loginWithPasskey(keycloak) {
   const assertion = await navigator.credentials.get({
     publicKey: {
       challenge: fromBase64Url(challenge),
+      rpId: passkeyRpId,
       userVerification: 'required'
     }
   });
@@ -264,10 +267,16 @@ async function loginWithPasskey(keycloak) {
 
   if (res.status !== 204) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Passkey authentication failed: ${res.status}`);
+    throw new Error(body.errorMessage || `Passkey authentication failed: ${res.status}`);
   }
 
-  await keycloak.init(checkSsoOptions);
+  // init() works only once per Keycloak instance: use a new instance for the new session.
+  const freshKeycloak = new Keycloak({ url: keycloakUrl, realm, clientId });
+  const authenticated = await freshKeycloak.init(checkSsoOptions);
+  if (!authenticated) {
+    throw new Error('Passkey login succeeded, but no Keycloak session was found');
+  }
+  return freshKeycloak; // the caller must replace the app's Keycloak instance with this one
 }
 ```
 
@@ -293,9 +302,13 @@ The authenticate call creates a Keycloak browser session and returns `204 No Con
 - Do not send a bearer token to `/authenticate`.
 - Fetch a new challenge for every registration and login attempt.
 - Do not retry with a used challenge after a failed request.
+- A challenge is valid for 120 seconds and only for the browser that fetched it (it is tied to a Keycloak cookie). Fetch it right before calling `navigator.credentials.*`, from the same page.
+- Treat every `/authenticate` status other than `204` as a failed passkey login and offer the app's normal Keycloak login (`keycloak.login()`) as fallback. This includes `200` with an HTML body, which Keycloak sends when the user has a pending required action.
 - Send `credentialId`, not `rawId`, in JSON.
 - Send `userHandle` during `/authenticate`.
 - Do not set `allowCredentials` during passkey login.
+- Set `rpId: passkeyRpId` during passkey login; without it the browser uses the page's host, which differs from a parent-domain relying party ID.
+- Never call `init()` twice on the same `Keycloak` instance.
 - Use `keycloak.tokenParsed.sub` as WebAuthn `user.id` during registration.
 - Keep `passkeyRpId`, browser origin, Keycloak Web Origins, and Keycloak Redirect URIs aligned.
 - Keep `pubKeyCredParams` compatible with the Keycloak WebAuthn policy. The default example uses ES256 (`alg: -7`).
@@ -312,7 +325,7 @@ After implementation, verify:
 - Registration `/save` sends bearer auth and `credentials: 'include'`.
 - Login calls `/challenge`, then `navigator.credentials.get`, then `/authenticate`.
 - Login `/authenticate` sends `credentials: 'include'`, `credentialId`, and `userHandle`, with no bearer token.
-- After `/authenticate` returns `204`, the app runs check-sso and receives tokens.
+- After `/authenticate` returns `204`, the app runs check-sso on a new `Keycloak` instance (or reloads) and receives tokens.
 - User-facing errors are friendly for unsupported browser, cancelled prompt, failed registration, failed login, and failed post-login token refresh.
 
 ## Common Bugs To Avoid
@@ -325,3 +338,5 @@ After implementation, verify:
 - Setting `allowCredentials` during login.
 - Forgetting check-sso after `/authenticate` returns `204`.
 - Mismatching RP ID, app origin, Keycloak Web Origins, or Keycloak Redirect URIs.
+- Reading `body.error` instead of `body.errorMessage` from error responses.
+- Hosting the app and Keycloak on unrelated domains: browsers that block third-party cookies then drop the Keycloak cookies this flow depends on.

@@ -1,72 +1,73 @@
-# Keycloak Passkey Extension Integration (Quick Guide)
+# Keycloak Redirectless Passkey
 
-## Admin (Keycloak) quick summary
+A Keycloak extension that lets a single-page app register passkeys and sign users in with them **without leaving the
+app**. Instead of redirecting to the Keycloak login page, the app calls four small HTTP endpoints with `fetch` and then
+picks up its tokens with the usual `keycloak-js` `check-sso`.
 
-To enable this extension, Keycloak admins only need to install the provider and configure realm/client settings:
+- Passkeys are stored as regular Keycloak passwordless WebAuthn credentials, so they show up in the Keycloak account
+  and admin consoles.
+- The login runs through Keycloak's own session handling: events, brute-force lockout checks, and SSO cookies behave as
+  usual.
 
-- Use Keycloak `26.5` or newer.
-- Download or build the `custom-passkey-*.jar`, copy it to `keycloak/providers/`, mount `keycloak/providers/` to
-  `/opt/keycloak/providers:ro` in Docker if needed, then restart Keycloak.
-- In the target realm, configure `Authentication` -> `Policies` -> `WebAuthn Passwordless Policy`: enable passkeys, set
-  the Passwordless Relying Party ID, require discoverable credentials, and set user verification to `Required`.
-- Ensure each app client that should use passkeys has correct `Web Origins` and `Redirect URIs`, including the silent
-  check-sso callback URL.
+## Get started
 
-*Detailed docs:* [Keycloak admin setup](docs/forKeycloakAdmins.md)
+You need two things: the extension installed in Keycloak, and a few lines of JavaScript in your app.
 
-## Dev quick summary
+| Step | Who | Guide |
+|---|---|---|
+| 1. Install the JAR and configure realm and client | Keycloak admin | [docs/forKeycloakAdmins.md](docs/forKeycloakAdmins.md) |
+| 2. Add passkey registration and login to the app | App developer | [docs/forApplicationDevs.md](docs/forApplicationDevs.md) |
+| 2 (alternative). Let an AI coding agent do step 2 | App developer | copy [docs/forAGENTS.md](docs/forAGENTS.md) into your app's repository |
 
-After admin setup is complete, app developers integrate the client flow:
+UI recommendations (buttons, prompts, deletion dialog) are in [docs/passkey-design-guide.pdf](docs/passkey-design-guide.pdf).
 
-- Serve a silent check-sso callback page (for example `/silent-check-sso.html`) and configure
-  `silentCheckSsoRedirectUri`.
-- Initialize Keycloak with `onLoad: 'check-sso'` (typically with `silentCheckSsoFallback: false`).
-- Optionally call `GET /realms/{realm}/passkey/{clientId}/health` to confirm extension availability.
-- Call `GET /realms/{realm}/passkey/{clientId}/challenge` before registration/authentication.
-- Register discoverable passkeys with the Keycloak user id (`tokenParsed.sub`) as WebAuthn `user.id`.
-- Register via `POST /realms/{realm}/passkey/{clientId}/save` with `Authorization: Bearer <token>`,
-  `credentials: 'include'`, and `credentialId`.
-- Authenticate via `POST /realms/{realm}/passkey/{clientId}/authenticate` with `credentials: 'include'`, `credentialId`,
-  and `userHandle`, then run `check-sso` again to collect fresh tokens from Keycloak.
+### Admin quick summary
 
-*Detailed docs:* [Application developer setup](docs/forApplicationDevs.md)
+- Use Keycloak `26.8` or newer.
+- Download `keycloak-redirectless-passkey-<version>.jar` from the
+  [releases](https://github.com/ls1intum/keycloak-redirectless-passkey/releases), copy it to Keycloak's `providers/`
+  directory (in Docker: mount it to `/opt/keycloak/providers`), and restart Keycloak.
+- In the realm, open `Authentication` -> `Policies` -> `WebAuthn Passwordless Policy`: enable passkeys, set the Relying
+  Party ID, require discoverable credentials, and set user verification to `Required`.
+- For each app client, set `Web Origins` and `Redirect URIs`, including the silent check-sso page.
+- Check the result: `GET /realms/{realm}/passkey/{clientId}/health` answers `"available": true`.
 
----
+### Developer quick summary
 
-## How to use it?
+- Serve a silent check-sso page (for example `/silent-check-sso.html`) and initialize `keycloak-js` with
+  `onLoad: 'check-sso'`.
+- Always send cookies: `fetch(url, { credentials: 'include' })`.
+- **Register** (user logged in): `GET /challenge` -> `navigator.credentials.create()` with the Keycloak user id
+  (`tokenParsed.sub`) as `user.id` -> `POST /save` with `Authorization: Bearer <token>`. Success is `201`.
+- **Login** (user logged out): `GET /challenge` -> `navigator.credentials.get()` -> `POST /authenticate` with
+  `credentialId` and `userHandle`. Success is `204`; then run `check-sso` again, on a new `Keycloak` instance, to
+  receive tokens.
 
-This extension adds passkey APIs to Keycloak at:
+## API at a glance
 
-`/realms/{realm}/passkey/*`
+All endpoints live under `/realms/{realm}/passkey/{clientId}`:
 
-New endpoints (required client identification):
+| Endpoint | Purpose | Success |
+|---|---|---|
+| `GET /health` | Is the extension installed and the client usable? | `200` |
+| `GET /challenge` | Single-use challenge, valid for 120 seconds | `200` |
+| `POST /save` | Store a passkey for the user of the bearer token | `201` |
+| `POST /authenticate` | Verify a passkey and start a Keycloak browser session | `204` |
 
-- `GET /{clientId}/health`
-- `GET /{clientId}/challenge`
-- `POST /{clientId}/save`
-- `POST /{clientId}/authenticate`
+Errors are usually JSON of the form `{"errorMessage": "..."}`. Exceptions and full details: [API reference](docs/forApplicationDevs.md#api-reference)
+and [docs/openapi.yaml](docs/openapi.yaml).
 
-## How the plugin works
+## How it works
 
-The plugin is a Keycloak `RealmResourceProvider` mounted at `/realms/{realm}/passkey/*`.
+The extension is a Keycloak `RealmResourceProvider`.
 
-1. `GET /{clientId}/health` returns extension availability for the provided OIDC client.
-2. `GET /{clientId}/challenge` creates a short-lived, single-use challenge in Keycloak server storage.
-3. `POST /{clientId}/save` stores in Keycloak a verified passkey for the currently logged-in user (resolved from the
-   bearer access token).
-4. `POST /{clientId}/authenticate` verifies the WebAuthn assertion (passkey), completes the standard Keycloak browser
-   login flow (including required actions), sets the Keycloak login cookie, and returns `204 No Content`.
-
-How `check-sso` uses that session:
-
-- The client calls `/authenticate` with `credentials: 'include'`. After that Keycloak login cookie is stored in the
-  browser.
-- After successful authentication, run `keycloak.init({ onLoad: 'check-sso' })` again to collect tokens from the new
-  cookie-backed browser session (silent mode recommended).
-- `check-sso` uses the existing Keycloak browser session (cookie) to silently authenticate and provide fresh tokens in
-  `keycloak.token`/`keycloak.tokenParsed` for subsequent API calls.
-
-### Sequence Diagram of login with extension
+1. `/challenge` stores a random challenge in a Keycloak authentication session, identified by a cookie.
+2. `/save` checks the bearer token, the challenge, and the WebAuthn registration, then stores the passkey through
+   Keycloak's credential provider.
+3. `/authenticate` checks the challenge and the WebAuthn assertion, runs Keycloak's regular post-login steps, and
+   answers `204 No Content` with the Keycloak login cookies. It returns no tokens.
+4. The app runs `check-sso` again (`init({ onLoad: 'check-sso' })` on a new `Keycloak` instance). Keycloak sees the new session cookie and silently hands out
+   tokens.
 
 ```mermaid
 sequenceDiagram
@@ -91,3 +92,42 @@ sequenceDiagram
     KC-->>App: Fresh Access Token
     App-->>User: Logged in successfully!
 ```
+
+## Compatibility
+
+| Extension | Built against | Runs on |
+|---|---|---|
+| `1.4.0` | Keycloak 26.6.3 | Keycloak 26.6.3 and newer |
+| `1.5.0` | Keycloak 26.8.2 | Keycloak 26.8.0 and newer (tested with 26.8.0 and 26.8.2) |
+
+The extension uses internal Keycloak APIs that change between Keycloak releases, and a mismatch only shows up at
+runtime (`NoSuchMethodError` in the server log). Check this table before upgrading Keycloak or the extension.
+
+## Limitations
+
+- The extension registers passkeys and logs in with them. Listing and deleting passkeys is done in the Keycloak account
+  console.
+- App and Keycloak should share a registrable domain (for example `app.example.com` and `auth.example.com`). On
+  unrelated domains, browsers that block third-party cookies drop the cookies this flow needs.
+- If Keycloak needs the user to do something first (a pending required action such as "update password"),
+  `/authenticate` answers `200` with a Keycloak HTML page instead of `204`, and the user is not logged in. Apps should
+  then fall back to the normal Keycloak login.
+
+## Development
+
+Requires Java 17+ and Maven; the tests additionally need Docker.
+
+```bash
+mvn -B clean package            # build target/keycloak-redirectless-passkey-<version>.jar
+mvn -B clean verify -Dgpg.skip  # build, then run the end-to-end tests against a Keycloak container
+```
+
+The end-to-end test (`src/test/java/.../PasskeyFlowIT.java`) starts a real Keycloak with the built JAR and registers
+and uses a passkey through a software authenticator. To test another Keycloak version, add
+`-Dit.keycloak.version=26.8.0`. The Keycloak server log of the last run is written to `target/keycloak-it.log`.
+
+Contributor and AI-agent notes are in [AGENTS.md](AGENTS.md).
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,193 @@
+openapi: 3.1.0
+info:
+  title: Keycloak Redirectless Passkey API
+  version: 1.5.0
+  summary: Passkey registration and login for single-page apps without a redirect to the Keycloak login page.
+  description: |
+    Endpoints added to Keycloak by the `keycloak-redirectless-passkey` extension.
+
+    Rules that apply to every call from a browser:
+
+    - Send cookies (`fetch(..., { credentials: 'include' })`). The challenge is tied to a Keycloak cookie.
+    - The `Origin` header must be listed in the Web Origins of the client named in the path, otherwise the answer is `403`.
+    - All binary WebAuthn values are base64url encoded without padding.
+    - A challenge is single-use and expires after 120 seconds. Once `/save` or `/authenticate` has matched it, it is
+      gone, even if the WebAuthn verification then fails. Fetch a new one for every attempt.
+
+    `/authenticate` returns no tokens. It sets the Keycloak login cookies; run `keycloak-js` `check-sso`
+    (or any OIDC authorization request with `prompt=none`) afterwards to obtain tokens.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: '{keycloakUrl}/realms/{realm}/passkey'
+    variables:
+      keycloakUrl:
+        default: https://keycloak.example.com
+      realm:
+        default: my-realm
+paths:
+  /{clientId}/health:
+    get:
+      operationId: getHealth
+      summary: Check that the extension is installed and the client is usable.
+      parameters:
+        - $ref: '#/components/parameters/clientId'
+      responses:
+        '200':
+          description: Extension available.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, available, extension]
+                properties:
+                  status: { type: string, const: UP }
+                  available: { type: boolean, const: true }
+                  extension: { type: string, const: passkey }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+  /{clientId}/challenge:
+    get:
+      operationId: getChallenge
+      summary: Issue a single-use WebAuthn challenge (valid for 120 seconds).
+      description: Sets a Keycloak cookie that must be sent with the following `/save` or `/authenticate` call.
+      parameters:
+        - $ref: '#/components/parameters/clientId'
+      responses:
+        '200':
+          description: Challenge issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge]
+                properties:
+                  challenge:
+                    type: string
+                    description: base64url challenge; decode to bytes for `publicKey.challenge` and send back unchanged.
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '500': { $ref: '#/components/responses/Error' }
+  /{clientId}/save:
+    post:
+      operationId: savePasskey
+      summary: Register a passkey for the logged-in user.
+      description: |
+        The user is taken from the bearer access token, which must have been issued to the client in the path.
+        The passkey must have been created with `user.id` = UTF-8 bytes of the token's `sub` claim.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/clientId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistrationRequest'
+      responses:
+        '201':
+          description: Passkey stored.
+          content:
+            text/plain:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401':
+          description: Missing or invalid bearer token (plain text), token of another client, or invalid/expired challenge.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+            text/plain:
+              schema: { type: string }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '500': { $ref: '#/components/responses/Error' }
+  /{clientId}/authenticate:
+    post:
+      operationId: authenticatePasskey
+      summary: Log in with a passkey and start a Keycloak browser session.
+      description: Do not send a bearer token. Any status other than `204` means the user is not logged in.
+      parameters:
+        - $ref: '#/components/parameters/clientId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthenticationRequest'
+      responses:
+        '200':
+          description: |
+            NOT logged in. The passkey is valid, but Keycloak requires user interaction first (for example a pending
+            required action) and answers with its own HTML page. Fall back to the normal redirect login.
+          content:
+            text/html:
+              schema: { type: string }
+        '204':
+          description: Logged in. The response sets the Keycloak login cookies and has no body.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '404': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+components:
+  parameters:
+    clientId:
+      name: clientId
+      in: path
+      required: true
+      description: Client ID of an enabled OpenID Connect client in the realm (URL-encoded).
+      schema: { type: string }
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Error:
+      description: Request rejected; see `errorMessage`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ForbiddenOrigin:
+      description: The `Origin` header is not allowed by the client's Web Origins.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string, examples: [Invalid origin] }
+  schemas:
+    Error:
+      type: object
+      required: [errorMessage]
+      properties:
+        errorMessage: { type: string, examples: [Invalid or expired challenge] }
+    Base64Url:
+      type: string
+      pattern: '^[A-Za-z0-9_-]+$'
+    RegistrationRequest:
+      type: object
+      required: [clientDataJSON, attestationObject, challenge]
+      properties:
+        deviceName:
+          type: string
+          description: Label shown in the Keycloak account console; truncated to 120 characters, defaults to "Passkey".
+          examples: [macOS - Chrome]
+        credentialId: { $ref: '#/components/schemas/Base64Url', description: '`credential.rawId`; recommended, used for the audit event only' }
+        clientDataJSON: { $ref: '#/components/schemas/Base64Url', description: '`credential.response.clientDataJSON`' }
+        attestationObject: { $ref: '#/components/schemas/Base64Url', description: '`credential.response.attestationObject`' }
+        challenge: { type: string, description: The value returned by `/challenge`, unchanged. }
+    AuthenticationRequest:
+      type: object
+      required: [credentialId, userHandle, clientDataJSON, authenticatorData, signature, challenge]
+      properties:
+        credentialId: { $ref: '#/components/schemas/Base64Url', description: '`assertion.rawId`' }
+        userHandle: { $ref: '#/components/schemas/Base64Url', description: '`assertion.response.userHandle`' }
+        clientDataJSON: { $ref: '#/components/schemas/Base64Url', description: '`assertion.response.clientDataJSON`' }
+        authenticatorData: { $ref: '#/components/schemas/Base64Url', description: '`assertion.response.authenticatorData`' }
+        signature: { $ref: '#/components/schemas/Base64Url', description: '`assertion.response.signature`' }
+        challenge: { type: string, description: The value returned by `/challenge`, unchanged. }

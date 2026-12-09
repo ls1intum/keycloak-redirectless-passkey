@@ -114,6 +114,7 @@ final class PasskeyWebAuthnService {
         );
         RegistrationParameters registrationParameters = new RegistrationParameters(
                 buildServerProperty(realm, client, expectedChallenge),
+                null,
                 isUserVerificationRequired(realm)
         );
 
@@ -166,7 +167,12 @@ final class PasskeyWebAuthnService {
                 )
         );
 
-        return user.credentialManager().isValid(credentialInput);
+        try {
+            return user.credentialManager().isValid(credentialInput);
+        } catch (VerificationException e) {
+            // Keycloak lets webauthn4j's exception for a failed check (bad signature, origin, RP ID, ...) propagate.
+            return false;
+        }
     }
 
     /**
@@ -270,6 +276,7 @@ final class PasskeyWebAuthnService {
     /**
      * Constructs server property used by WebAuthn registration/authentication validation.
      */
+    @SuppressWarnings("deprecation")
     private ServerProperty buildServerProperty(RealmModel realm, ClientModel client, String challenge) {
         if (challenge == null || challenge.isBlank()) {
             throw new IllegalArgumentException("challenge is required");
@@ -277,11 +284,12 @@ final class PasskeyWebAuthnService {
         if (client == null) {
             throw new IllegalStateException("OIDC client is required");
         }
+        // Not ServerProperty.builder(): Keycloak's assertion check reads the origin set that only this
+        // (deprecated) constructor fills, and rejects every login with BadOriginException otherwise.
         return new ServerProperty(
                 resolveAllowedOrigins(realm, client),
                 resolveRequiredRpId(realm),
-                new DefaultChallenge(challenge),
-                null
+                new DefaultChallenge(challenge)
         );
     }
 
@@ -312,7 +320,7 @@ final class PasskeyWebAuthnService {
      * Extracts and validates the request {@code Origin} header against configured allowlist.
      */
     private String requireAllowedOrigin(ClientModel client) {
-        var headers = session.getContext().getRequestHeaders();
+        var headers = session.getContext().getHttpRequest().getHttpHeaders();
         String originHeader = headers == null ? null : headers.getHeaderString(HEADER_ORIGIN);
         if (originHeader == null || originHeader.isBlank()) {
             throw new IllegalArgumentException("Origin header is required");
