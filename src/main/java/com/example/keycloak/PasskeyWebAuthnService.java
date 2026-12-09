@@ -11,7 +11,6 @@ import com.webauthn4j.data.client.Origin;
 import com.webauthn4j.data.client.challenge.DefaultChallenge;
 import com.webauthn4j.server.ServerProperty;
 import com.webauthn4j.verifier.exception.VerificationException;
-import org.keycloak.authentication.AuthenticationFlowException;
 import org.keycloak.common.util.Base64Url;
 import org.keycloak.common.util.UriUtils;
 import org.keycloak.credential.CredentialModel;
@@ -170,8 +169,8 @@ final class PasskeyWebAuthnService {
 
         try {
             return user.credentialManager().isValid(credentialInput);
-        } catch (VerificationException | AuthenticationFlowException e) {
-            // A failed assertion check (bad signature, wrong challenge, ...) surfaces as an exception, not as false.
+        } catch (VerificationException e) {
+            // Keycloak lets webauthn4j's exception for a failed check (bad signature, origin, RP ID, ...) propagate.
             return false;
         }
     }

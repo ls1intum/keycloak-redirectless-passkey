@@ -40,7 +40,8 @@ UI recommendations (buttons, prompts, deletion dialog) are in [docs/passkey-desi
 - **Register** (user logged in): `GET /challenge` -> `navigator.credentials.create()` with the Keycloak user id
   (`tokenParsed.sub`) as `user.id` -> `POST /save` with `Authorization: Bearer <token>`. Success is `201`.
 - **Login** (user logged out): `GET /challenge` -> `navigator.credentials.get()` -> `POST /authenticate` with
-  `credentialId` and `userHandle`. Success is `204`; then run `check-sso` again to receive tokens.
+  `credentialId` and `userHandle`. Success is `204`; then run `check-sso` again, on a new `Keycloak` instance, to
+  receive tokens.
 
 ## API at a glance
 
@@ -53,7 +54,7 @@ All endpoints live under `/realms/{realm}/passkey/{clientId}`:
 | `POST /save` | Store a passkey for the user of the bearer token | `201` |
 | `POST /authenticate` | Verify a passkey and start a Keycloak browser session | `204` |
 
-Errors are JSON of the form `{"errorMessage": "..."}`. Full details: [API reference](docs/forApplicationDevs.md#api-reference)
+Errors are usually JSON of the form `{"errorMessage": "..."}`. Exceptions and full details: [API reference](docs/forApplicationDevs.md#api-reference)
 and [docs/openapi.yaml](docs/openapi.yaml).
 
 ## How it works
@@ -65,7 +66,7 @@ The extension is a Keycloak `RealmResourceProvider`.
    Keycloak's credential provider.
 3. `/authenticate` checks the challenge and the WebAuthn assertion, runs Keycloak's regular post-login steps, and
    answers `204 No Content` with the Keycloak login cookies. It returns no tokens.
-4. The app runs `keycloak.init({ onLoad: 'check-sso' })`. Keycloak sees the new session cookie and silently hands out
+4. The app runs `check-sso` again (`init({ onLoad: 'check-sso' })` on a new `Keycloak` instance). Keycloak sees the new session cookie and silently hands out
    tokens.
 
 ```mermaid
@@ -108,8 +109,9 @@ runtime (`NoSuchMethodError` in the server log). Check this table before upgradi
   console.
 - App and Keycloak should share a registrable domain (for example `app.example.com` and `auth.example.com`). On
   unrelated domains, browsers that block third-party cookies drop the cookies this flow needs.
-- If a login cannot be completed silently, `/authenticate` does not answer `204`. Apps should then fall back to the
-  normal Keycloak login.
+- If Keycloak needs the user to do something first (a pending required action such as "update password"),
+  `/authenticate` answers `200` with a Keycloak HTML page instead of `204`, and the user is not logged in. Apps should
+  then fall back to the normal Keycloak login.
 
 ## Development
 

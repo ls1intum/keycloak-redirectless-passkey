@@ -28,6 +28,15 @@
       "firstName": "Alice",
       "lastName": "Example",
       "credentials": [{ "type": "password", "value": "alice-password", "temporary": false }]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "bob@example.org",
+      "firstName": "Bob",
+      "lastName": "Example",
+      "credentials": [{ "type": "password", "value": "bob-password", "temporary": false }]
     }
   ]
 }

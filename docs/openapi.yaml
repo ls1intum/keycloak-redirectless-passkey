@@ -11,7 +11,8 @@ info:
     - Send cookies (`fetch(..., { credentials: 'include' })`). The challenge is tied to a Keycloak cookie.
     - The `Origin` header must be listed in the Web Origins of the client named in the path, otherwise the answer is `403`.
     - All binary WebAuthn values are base64url encoded without padding.
-    - A challenge is single-use, expires after 120 seconds, and is consumed by `/save` and `/authenticate` even when they fail.
+    - A challenge is single-use and expires after 120 seconds. Once `/save` or `/authenticate` has matched it, it is
+      gone, even if the WebAuthn verification then fails. Fetch a new one for every attempt.
 
     `/authenticate` returns no tokens. It sets the Keycloak login cookies; run `keycloak-js` `check-sso`
     (or any OIDC authorization request with `prompt=none`) afterwards to obtain tokens.
@@ -115,6 +116,13 @@ paths:
             schema:
               $ref: '#/components/schemas/AuthenticationRequest'
       responses:
+        '200':
+          description: |
+            NOT logged in. The passkey is valid, but Keycloak requires user interaction first (for example a pending
+            required action) and answers with its own HTML page. Fall back to the normal redirect login.
+          content:
+            text/html:
+              schema: { type: string }
         '204':
           description: Logged in. The response sets the Keycloak login cookies and has no body.
           headers:
@@ -163,13 +171,13 @@ components:
       pattern: '^[A-Za-z0-9_-]+$'
     RegistrationRequest:
       type: object
-      required: [credentialId, clientDataJSON, attestationObject, challenge]
+      required: [clientDataJSON, attestationObject, challenge]
       properties:
         deviceName:
           type: string
           description: Label shown in the Keycloak account console; truncated to 120 characters, defaults to "Passkey".
           examples: [macOS - Chrome]
-        credentialId: { $ref: '#/components/schemas/Base64Url', description: '`credential.rawId`' }
+        credentialId: { $ref: '#/components/schemas/Base64Url', description: '`credential.rawId`; recommended, used for the audit event only' }
         clientDataJSON: { $ref: '#/components/schemas/Base64Url', description: '`credential.response.clientDataJSON`' }
         attestationObject: { $ref: '#/components/schemas/Base64Url', description: '`credential.response.attestationObject`' }
         challenge: { type: string, description: The value returned by `/challenge`, unchanged. }

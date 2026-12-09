@@ -2,7 +2,7 @@
 
 > Keycloak extension (one provider JAR) that adds HTTP endpoints under `/realms/{realm}/passkey/{clientId}/` so a single-page app can register passkeys and log users in with `fetch` calls, without redirecting to the Keycloak login page. After `POST /authenticate` returns `204`, the app obtains tokens with `keycloak-js` `check-sso`.
 
-Key facts: requires Keycloak 26.8 or newer; all calls need `credentials: 'include'`; a challenge is single-use and valid for 120 seconds; errors are JSON `{"errorMessage": "..."}`; `/authenticate` never returns tokens.
+Key facts: requires Keycloak 26.8 or newer; all calls need `credentials: 'include'`; a challenge is single-use and valid for 120 seconds; errors are usually JSON `{"errorMessage": "..."}` (403 is `{"error": "Invalid origin"}`); `/authenticate` never returns tokens; `keycloak-js` `init()` works once per instance, so run `check-sso` on a new instance after login.
 
 ## Docs
 

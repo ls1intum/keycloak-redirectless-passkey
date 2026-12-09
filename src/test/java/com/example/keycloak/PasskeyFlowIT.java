@@ -137,6 +137,16 @@ class PasskeyFlowIT {
     }
 
     @Test
+    void foreignOriginIsRefused() throws Exception {
+        Result result = new Browser().send(HttpRequest.newBuilder(URI.create(passkeyUrl(CLIENT_ID, "health")))
+                .header("Origin", "http://evil.example")
+                .GET());
+
+        assertEquals(403, result.status(), result.body());
+        assertEquals(null, result.header("Access-Control-Allow-Origin"));
+    }
+
+    @Test
     void corsPreflightAllowsConfiguredWebOrigin() throws Exception {
         Browser browser = new Browser();
 
@@ -209,7 +219,7 @@ class PasskeyFlowIT {
         Result replay = browser.postJson(passkeyUrl(CLIENT_ID, "save"), payload, accessToken, APP_ORIGIN);
 
         assertEquals(201, first.status(), first.body());
-        assertEquals(401, replay.status(), replay.body());
+        assertRejectedChallenge(replay);
     }
 
     // ---------------------------------------------------------------- /authenticate failures
@@ -221,7 +231,7 @@ class PasskeyFlowIT {
         Map<String, String> payload = device.assertion(browser.challenge());
 
         assertEquals(204, browser.authenticate(payload).status());
-        assertEquals(401, browser.authenticate(payload).status());
+        assertRejectedChallenge(browser.authenticate(payload));
     }
 
     @Test
@@ -232,7 +242,7 @@ class PasskeyFlowIT {
         Browser browser = new Browser();
         Result login = browser.authenticate(device.assertion(challengeOfOtherBrowser));
 
-        assertEquals(401, login.status(), login.body());
+        assertRejectedChallenge(login);
         assertFalse(browser.cookies.containsKey("KEYCLOAK_IDENTITY"));
     }
 
@@ -247,6 +257,7 @@ class PasskeyFlowIT {
         Result login = browser.authenticate(payload);
 
         assertEquals(401, login.status(), login.body());
+        assertEquals("Invalid passkey", login.json().get("errorMessage").asText());
         assertFalse(browser.cookies.containsKey("KEYCLOAK_IDENTITY"));
     }
 
@@ -276,7 +287,49 @@ class PasskeyFlowIT {
         assertEquals("userHandle is required", login.json().get("errorMessage").asText());
     }
 
+    @Test
+    void pendingRequiredActionPreventsSilentLogin() throws Exception {
+        // bob is used by this test only, so the required action cannot disturb the other tests.
+        Device device = new Device();
+        String bobToken = passwordGrantToken(REALM, CLIENT_ID, "bob", "bob-password");
+        String bobId = subjectOf(bobToken);
+        assertEquals(201, new Browser().register(device, bobToken, bobId).status());
+
+        // An admin demands a password change before the next login.
+        HttpResponse<String> adminLogin = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/realms/master/protocol/openid-connect/token"))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString("grant_type=password&client_id=admin-cli&username=admin&password=admin"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, adminLogin.statusCode(), adminLogin.body());
+        String adminToken = JSON.readTree(adminLogin.body()).get("access_token").asText();
+        Browser admin = new Browser();
+        Result update = admin.send(HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms/" + REALM + "/users/" + bobId))
+                .header("Authorization", "Bearer " + adminToken)
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"requiredActions\":[\"UPDATE_PASSWORD\"]}")));
+        assertEquals(204, update.status(), update.body());
+
+        Browser browser = new Browser();
+        Result login = browser.authenticate(device.assertion(browser.challenge()));
+
+        // Keycloak answers with its own HTML page for the required action instead of logging the user in.
+        assertEquals(200, login.status(), login.body());
+        assertTrue(login.header("Content-Type").startsWith("text/html"), login.header("Content-Type"));
+        assertFalse(browser.cookies.containsKey("KEYCLOAK_IDENTITY"));
+
+        Result authorize = browser.get(baseUrl + "/realms/" + REALM + "/protocol/openid-connect/auth"
+                + "?client_id=" + CLIENT_ID + "&response_type=code&scope=openid&prompt=none&redirect_uri=" + enc(REDIRECT_URI));
+        assertTrue(authorize.header("Location").contains("error=login_required"), authorize.header("Location"));
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    private static void assertRejectedChallenge(Result result) throws Exception {
+        assertEquals(401, result.status(), result.body());
+        assertEquals("Invalid or expired challenge", result.json().get("errorMessage").asText());
+    }
 
     private static Device registeredDevice() throws Exception {
         Device device = new Device();
@@ -287,11 +340,15 @@ class PasskeyFlowIT {
     }
 
     private static String passwordGrantToken() throws Exception {
-        Result result = new Browser().postForm(tokenUrl(), Map.of(
+        return passwordGrantToken(REALM, CLIENT_ID, USERNAME, PASSWORD);
+    }
+
+    private static String passwordGrantToken(String realm, String clientId, String username, String password) throws Exception {
+        Result result = new Browser().postForm(baseUrl + "/realms/" + realm + "/protocol/openid-connect/token", Map.of(
                 "grant_type", "password",
-                "client_id", CLIENT_ID,
-                "username", USERNAME,
-                "password", PASSWORD,
+                "client_id", clientId,
+                "username", username,
+                "password", password,
                 "scope", "openid"));
         assertEquals(200, result.status(), result.body());
         return result.json().get("access_token").asText();

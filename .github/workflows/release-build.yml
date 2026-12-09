@@ -23,8 +23,8 @@ jobs:
           java-version: "17"
           cache: maven
 
-      - name: Build JAR
-        run: mvn -B clean package
+      - name: Build and test JAR
+        run: mvn -B clean verify -Dgpg.skip
 
       - name: Attach JAR to release
         uses: softprops/action-gh-release@v3

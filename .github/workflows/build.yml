@@ -12,6 +12,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Minimum supported Keycloak version and the version the extension is built against.
+        keycloak: ["26.8.0", "26.8.2"]
 
     steps:
       - name: Check out repository
@@ -25,11 +30,11 @@ jobs:
           cache: maven
 
       - name: Build and run end-to-end tests
-        run: mvn -B clean verify -Dgpg.skip
+        run: mvn -B clean verify -Dgpg.skip -Dit.keycloak.version=${{ matrix.keycloak }}
 
       - name: Upload Keycloak log
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: keycloak-it-log
+          name: keycloak-it-log-${{ matrix.keycloak }}
           path: target/keycloak-it.log

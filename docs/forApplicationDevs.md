@@ -9,7 +9,7 @@ The flow in one picture:
 ```text
 Register (user is logged in):   GET /challenge -> navigator.credentials.create() -> POST /save          (201)
 Login (user is logged out):     GET /challenge -> navigator.credentials.get()    -> POST /authenticate  (204)
-                                -> keycloak.init({ onLoad: 'check-sso' }) to receive tokens
+                                -> check-sso with a new Keycloak instance to receive tokens
 ```
 
 ## 1. Client Configuration
@@ -41,15 +41,20 @@ Add a silent check-sso callback page to your app, for example `public/silent-che
 </html>
 ```
 
-Initialize `keycloak-js` with `check-sso`:
+Initialize `keycloak-js` with `check-sso` when your app starts:
 
 ```js
+import Keycloak from 'keycloak-js';
+
 const checkSsoOptions = {
   onLoad: 'check-sso',
   pkceMethod: 'S256',
   silentCheckSsoRedirectUri: `${window.location.origin}/silent-check-sso.html`,
   silentCheckSsoFallback: false
 };
+
+let keycloak = new Keycloak(keycloakConfig);
+await keycloak.init(checkSsoOptions); // resolves to true if the user is already logged in
 ```
 
 ## 3. Passkey Endpoints
@@ -105,66 +110,68 @@ function fromBase64Url(value) {
 Registration requires a logged-in user and a bearer token. Use the Keycloak subject (`sub`) as the WebAuthn user id:
 
 ```js
-const challenge = await getChallenge();
-const userId = keycloak.tokenParsed?.sub;
-if (!userId) throw new Error('Access token subject is required');
+async function registerPasskey() {
+  const challenge = await getChallenge();
+  const userId = keycloak.tokenParsed?.sub;
+  if (!userId) throw new Error('Access token subject is required');
 
-const username = keycloak.tokenParsed?.preferred_username || userId;
-const displayName = keycloak.tokenParsed?.name || username;
-const userIdBytes = new TextEncoder().encode(userId);
-if (userIdBytes.length > 64) {
-  throw new Error('User id is too long for WebAuthn user.id');
-}
-
-const credential = await navigator.credentials.create({
-  publicKey: {
-    challenge: fromBase64Url(challenge),
-    rp: { name: 'My App', id: passkeyRpId },
-    user: {
-      id: userIdBytes,
-      name: username,
-      displayName
-    },
-    pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-    attestation: 'none'
+  const username = keycloak.tokenParsed?.preferred_username || userId;
+  const displayName = keycloak.tokenParsed?.name || username;
+  const userIdBytes = new TextEncoder().encode(userId);
+  if (userIdBytes.length > 64) {
+    throw new Error('User id is too long for WebAuthn user.id');
   }
-});
 
-const platform =
-  navigator.userAgentData?.platform ||
-  navigator.platform ||
-  'Unknown Platform';
+  const credential = await navigator.credentials.create({
+    publicKey: {
+      challenge: fromBase64Url(challenge),
+      rp: { name: 'My App', id: passkeyRpId },
+      user: {
+        id: userIdBytes,
+        name: username,
+        displayName
+      },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      attestation: 'none'
+    }
+  });
 
-const browser =
-  navigator.userAgentData?.brands?.find((b) => b.brand && b.brand !== 'Not_A Brand')?.brand ||
-  (navigator.userAgent.includes('Firefox') ? 'Firefox' :
-   navigator.userAgent.includes('Edg') ? 'Edge' :
-   navigator.userAgent.includes('Chrome') ? 'Chrome' :
-   navigator.userAgent.includes('Safari') ? 'Safari' :
-   'Unknown Browser');
+  const platform =
+    navigator.userAgentData?.platform ||
+    navigator.platform ||
+    'Unknown Platform';
 
-const deviceName = `${platform} - ${browser}`;
+  const browser =
+    navigator.userAgentData?.brands?.find((b) => b.brand && b.brand !== 'Not_A Brand')?.brand ||
+    (navigator.userAgent.includes('Firefox') ? 'Firefox' :
+     navigator.userAgent.includes('Edg') ? 'Edge' :
+     navigator.userAgent.includes('Chrome') ? 'Chrome' :
+     navigator.userAgent.includes('Safari') ? 'Safari' :
+     'Unknown Browser');
 
-const res = await fetch(passkeyUrl('save'), {
-  method: 'POST',
-  credentials: 'include',
-  headers: {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${keycloak.token}`
-  },
-  body: JSON.stringify({
-    deviceName,
-    credentialId: toBase64Url(credential.rawId),
-    clientDataJSON: toBase64Url(credential.response.clientDataJSON),
-    attestationObject: toBase64Url(credential.response.attestationObject),
-    challenge
-  })
-});
+  const deviceName = `${platform} - ${browser}`;
 
-if (res.status !== 201) {
-  const body = await res.json().catch(() => ({}));
-  throw new Error(body.errorMessage || `Passkey registration failed: ${res.status}`);
+  const res = await fetch(passkeyUrl('save'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${keycloak.token}`
+    },
+    body: JSON.stringify({
+      deviceName,
+      credentialId: toBase64Url(credential.rawId),
+      clientDataJSON: toBase64Url(credential.response.clientDataJSON),
+      attestationObject: toBase64Url(credential.response.attestationObject),
+      challenge
+    })
+  });
+
+  if (res.status !== 201) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.errorMessage || `Passkey registration failed: ${res.status}`);
+  }
 }
 ```
 
@@ -175,43 +182,52 @@ The example uses `alg: -7` (`ES256`). Keep `pubKeyCredParams` aligned with the a
 Passkey login uses a discoverable credential, so do not set `allowCredentials`:
 
 ```js
-const challenge = await getChallenge();
-const assertion = await navigator.credentials.get({
-  publicKey: {
-    challenge: fromBase64Url(challenge),
-    userVerification: 'required'
+async function loginWithPasskey() {
+  const challenge = await getChallenge();
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge: fromBase64Url(challenge),
+      rpId: passkeyRpId,
+      userVerification: 'required'
+    }
+  });
+
+  if (!assertion.response.userHandle) {
+    throw new Error('Passkey did not return a user handle');
   }
-});
 
-if (!assertion.response.userHandle) {
-  throw new Error('Passkey did not return a user handle');
+  const res = await fetch(passkeyUrl('authenticate'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      credentialId: toBase64Url(assertion.rawId),
+      userHandle: toBase64Url(assertion.response.userHandle),
+      clientDataJSON: toBase64Url(assertion.response.clientDataJSON),
+      authenticatorData: toBase64Url(assertion.response.authenticatorData),
+      signature: toBase64Url(assertion.response.signature),
+      challenge
+    })
+  });
+
+  if (res.status !== 204) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.errorMessage || `Passkey auth failed: ${res.status}`);
+  }
+
+  // A Keycloak instance can only be initialized once, so pick up the new session with a new instance.
+  keycloak = new Keycloak(keycloakConfig);
+  const authenticated = await keycloak.init(checkSsoOptions);
+  if (!authenticated) {
+    throw new Error('Passkey login succeeded, but no Keycloak session was found');
+  }
+  // keycloak.token and keycloak.tokenParsed are set now
 }
-
-const res = await fetch(passkeyUrl('authenticate'), {
-  method: 'POST',
-  credentials: 'include',
-  headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-  body: JSON.stringify({
-    credentialId: toBase64Url(assertion.rawId),
-    userHandle: toBase64Url(assertion.response.userHandle),
-    clientDataJSON: toBase64Url(assertion.response.clientDataJSON),
-    authenticatorData: toBase64Url(assertion.response.authenticatorData),
-    signature: toBase64Url(assertion.response.signature),
-    challenge
-  })
-});
-
-if (res.status !== 204) {
-  const body = await res.json().catch(() => ({}));
-  throw new Error(body.errorMessage || `Passkey auth failed: ${res.status}`);
-}
-
-await keycloak.init(checkSsoOptions); // keycloak.token is set afterwards
 ```
 
 If the passkey login fails for any reason, offer the normal Keycloak login (`keycloak.login()`) as a fallback.
 
-After a successful passkey login, run `keycloak.init(checkSsoOptions)` again so `keycloak-js` collects fresh tokens from the new Keycloak browser session.
+`/authenticate` only creates the Keycloak browser session. The `check-sso` at the end turns it into tokens. `keycloak-js` allows `init()` only once per instance, which is why the example creates a new `Keycloak` instance; if your app already runs `check-sso` on startup, reloading the page (`window.location.reload()`) works as well. Set `rpId` to the same relying party ID that was used for registration, otherwise the browser will not offer the passkey.
 
 ## API Reference
 
@@ -226,8 +242,8 @@ All paths are relative to `{keycloakUrl}/realms/{realm}/passkey/{clientId}`. The
 
 Things to know:
 
-- Errors are JSON of the form `{"errorMessage": "..."}`. Every endpoint can also return `403` (the page's origin is not in the client's Web Origins) and `500` (server misconfiguration, see the Keycloak log).
-- Decide on the status code. Any `/authenticate` response other than `204` means the user is not logged in.
+- Errors are JSON of the form `{"errorMessage": "..."}`, with two exceptions: `/save` answers a missing or invalid bearer token with plain text, and `403` has the form `{"error": "Invalid origin"}`. Every endpoint can return `403` (the page's origin is not in the client's Web Origins) and `500` (server misconfiguration, see the Keycloak log). Read error bodies defensively, as the examples do.
+- Decide on the status code. Any `/authenticate` response other than `204` means the user is not logged in. In particular, if Keycloak needs the user to do something first (a pending required action such as "update password"), the answer is `200` with a Keycloak HTML page; send the user through the normal login (`keycloak.login()`) in that case.
 - A challenge can be used once, expires after 120 seconds, and only works in the browser that requested it, because it is tied to a Keycloak cookie. Request it right before `navigator.credentials.create()`/`get()`.
 - The browser sends the `Origin` header automatically; it must be listed in the client's Web Origins.
 - `/authenticate` returns no tokens. It creates the Keycloak browser session; `check-sso` turns that session into tokens.
