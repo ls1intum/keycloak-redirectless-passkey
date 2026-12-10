@@ -4,7 +4,7 @@
 
   <groupId>de.tum.cit.aet</groupId>
   <artifactId>keycloak-redirectless-passkey</artifactId>
-  <version>1.5.0</version>
+  <version>1.6.0</version>
   <packaging>jar</packaging>
 
   <name>Keycloak Redirectless Passkey</name>
@@ -91,7 +91,7 @@
         <artifactId>maven-compiler-plugin</artifactId>
         <version>3.16.0</version>
         <configuration>
-          <release>17</release>
+          <release>21</release>
           <annotationProcessorPaths>
             <path>
               <groupId>org.projectlombok</groupId>

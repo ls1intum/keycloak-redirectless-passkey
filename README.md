@@ -100,6 +100,9 @@ sequenceDiagram
 |---|---|---|
 | `1.4.0` | Keycloak 26.6.3 | Keycloak 26.6.3 and newer |
 | `1.5.0` | Keycloak 26.8.2 | Keycloak 26.8.0 and newer (tested with 26.8.0 and 26.8.2) |
+| `1.6.0` | Keycloak 26.8.2 | Keycloak 26.8.0 and newer (tested with 26.8.0 and 26.8.2) |
+
+Up to `1.5.0` the JAR is Java 17 bytecode; from `1.6.0` it needs Java 21, which the official Keycloak image has shipped since before 26.8.
 
 The extension uses internal Keycloak APIs that change between Keycloak releases, and a mismatch only shows up at
 runtime (`NoSuchMethodError` in the server log). Check this table before upgrading Keycloak or the extension.
@@ -116,7 +119,7 @@ runtime (`NoSuchMethodError` in the server log). Check this table before upgradi
 
 ## Development
 
-Requires Java 17+ and Maven; the tests additionally need Docker.
+Requires JDK 21 or newer and Maven (the JAR targets Java 21, which is what the official Keycloak image runs on); the tests additionally need Docker.
 
 ```bash
 mvn -B clean package            # build target/keycloak-redirectless-passkey-<version>.jar

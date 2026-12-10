@@ -8,7 +8,7 @@ A Keycloak extension (a single `RealmResourceProvider` JAR) that lets a SPA do p
 
 ## Build and test
 
-Maven, Java 17 target (`<release>17</release>`), Lombok via annotation processor. No linter is configured.
+Maven, Java 21 target (`<release>21</release>`, the Java version of the official Keycloak 26.8 image; CI builds with JDK 25), Lombok via annotation processor. No linter is configured.
 
 ```bash
 mvn -B clean package                                        # build target/keycloak-redirectless-passkey-<version>.jar
