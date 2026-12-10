@@ -1,0 +1,54 @@
+name: Publish To Maven Central
+
+# Started by hand for an existing release tag. It uploads a signed bundle to the Central Portal and stops there:
+# the deployment still has to be published at https://central.sonatype.com/publishing/deployments
+# (autoPublish is false in pom.xml), and a published version can never be changed or removed.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, for example 1.6.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Set up Java, Central credentials and the signing key
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_TOKEN
+          gpg-private-key: ${{ secrets.GPG_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+
+      - name: Check that the tag matches the project version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(mvn -q -DforceStdout help:evaluate -Dexpression=project.version)
+          if [ "$version" != "$TAG" ]; then
+            echo "::error::pom.xml has version $version, but the tag is $TAG"
+            exit 1
+          fi
+
+      - name: Build, test, sign and upload
+        run: mvn -B clean deploy
+        env:
+          CENTRAL_USERNAME: ${{ secrets.OSSRH_USERNAME }}
+          CENTRAL_TOKEN: ${{ secrets.OSSRH_TOKEN }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
