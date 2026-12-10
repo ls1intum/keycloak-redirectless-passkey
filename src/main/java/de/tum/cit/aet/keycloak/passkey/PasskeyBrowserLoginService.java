@@ -1,4 +1,4 @@
-package com.example.keycloak;
+package de.tum.cit.aet.keycloak.passkey;
 
 import com.webauthn4j.data.client.challenge.Challenge;
 import com.webauthn4j.data.client.challenge.DefaultChallenge;
