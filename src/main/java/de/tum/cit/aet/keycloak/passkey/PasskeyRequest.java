@@ -1,4 +1,4 @@
-package com.example.keycloak;
+package de.tum.cit.aet.keycloak.passkey;
 
 import lombok.Getter;
 import lombok.NoArgsConstructor;

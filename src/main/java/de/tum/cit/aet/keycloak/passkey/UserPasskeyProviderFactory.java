@@ -1,4 +1,4 @@
-package com.example.keycloak;
+package de.tum.cit.aet.keycloak.passkey;
 
 import org.keycloak.Config;
 import org.keycloak.models.KeycloakSession;

@@ -1,4 +1,4 @@
-package com.example.keycloak;
+package de.tum.cit.aet.keycloak.passkey;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

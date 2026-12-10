@@ -1,1 +1,1 @@
-com.example.keycloak.UserPasskeyProviderFactory
+de.tum.cit.aet.keycloak.passkey.UserPasskeyProviderFactory
